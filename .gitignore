@@ -11,3 +11,6 @@ __pycache__/
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# Generated test data (recreate with scripts/generate_data.py)
+sql/generated_data.sql
