@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="screenshots/E-Commerce_Order_Intelligence_Bot_Cover.png" alt="E-Commerce Order Intelligence Bot project cover" width="100%">
+<img src="screenshots/E-Commerce_Order_Intelligence_Bot_Cover.png.png" alt="E-Commerce Order Intelligence Bot project cover" width="100%">
 
 # E-Commerce Order Intelligence Bot
 
