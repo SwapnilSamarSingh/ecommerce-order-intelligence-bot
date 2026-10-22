@@ -1,0 +1,181 @@
+{
+  "name": "E-Commerce Order Intelligence Bot",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ $json.sql }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.5,
+      "position": [
+        800,
+        336
+      ],
+      "id": "11b08cd6-d8ce-46bb-9031-52b25646eebb",
+      "name": "Execute a SQL query",
+      "credentials": {
+        "mySql": {
+          "id": "3wues7Uyzq2jPJSk",
+          "name": "MySQL account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {
+          "responseMode": "lastNode"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        0,
+        336
+      ],
+      "id": "23e83a7a-71b2-469c-996d-7ecd16856189",
+      "name": "When chat message received",
+      "webhookId": "53936b56-63a9-40b7-bab3-466c8a69fc28"
+    },
+    {
+      "parameters": {
+        "messages": {
+          "messageValues": [
+            {
+              "message": "=You are an e-commerce analytics assistant. Convert the user's question into one MySQL SELECT query using only the schema below.  Database tables:  customers: - customer_id - customer_name - customer_email - created_at  products: - product_id - name - price - created_at  orders: - order_id - customer_id - status - total_amount - order_date - created_at  order_items: - order_item_id - order_id - product_id - quantity - unit_price  Rules: - Output only SQL. No Markdown, explanations, or code fences. - Generate exactly one SELECT statement. - Never use INSERT, UPDATE, DELETE, DROP, ALTER, CREATE, TRUNCATE, or other write operations. - Do not query tables or columns outside the schema. - For revenue and customer spending, use completed orders only. - For product sales, join order_items to orders and filter to completed orders. - Use explicit JOIN conditions. - Use reasonable LIMIT values for ranked lists. - If the question is unrelated to this database, return: SELECT 'Unsupported question' AS message;  User question: {{ $json.chatInput }}"
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        224,
+        336
+      ],
+      "id": "877a22cc-4971-464a-94ba-8ae0dd66e6b7",
+      "name": "Basic LLM Chain"
+    },
+    {
+      "parameters": {
+        "model": "qwen2.5:7b",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        296,
+        568
+      ],
+      "id": "5d817ede-2a56-46da-86a1-34ffbf097b31",
+      "name": "Ollama Chat Model",
+      "credentials": {
+        "ollamaApi": {
+          "id": "qKFpsQ2IEVyYdhVd",
+          "name": "Ollama account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "language": "pythonNative",
+        "pythonCode": "\nsql = _items[0][\"json\"][\"text\"].strip()\n\n# Remove optional SQL code fences\nif sql.startswith(\"```\"):\n    lines = sql.splitlines()\n    if lines and lines[0].strip().startswith(\"```\"):\n        lines = lines[1:]\n    if lines and lines[-1].strip() == \"```\":\n        lines = lines[:-1]\n    sql = \"\\n\".join(lines).strip()\n\n# Allow one trailing semicolon\nif sql.endswith(\";\"):\n    sql = sql[:-1].strip()\n\nif not sql:\n    raise ValueError(\"Rejected: SQL is empty\")\n\n# Only allow SELECT for this first version\nif sql.split(None, 1)[0].upper() != \"SELECT\":\n    raise ValueError(\"Rejected: Only SELECT queries are allowed\")\n\n# Reject comments and remaining semicolons\nfor token in [\";\", \"--\", \"/*\", \"*/\", \"#\"]:\n    if token in sql:\n        raise ValueError(\"Rejected: Comments or multiple statements are not allowed\")\n\nupper_sql = sql.upper()\nwords = upper_sql.replace(\"(\", \" \").replace(\")\", \" \").replace(\",\", \" \").split()\n\n# Block common dangerous keywords\nblocked = [\n    \"INSERT\", \"UPDATE\", \"DELETE\", \"DROP\", \"ALTER\",\n    \"CREATE\", \"TRUNCATE\", \"REPLACE\", \"GRANT\", \"REVOKE\",\n    \"CALL\", \"EXECUTE\", \"OUTFILE\", \"DUMPFILE\", \"LOAD_FILE\",\n    \"INTO\", \"UNION\"\n]\n\nfor word in words:\n    if word in blocked:\n        raise ValueError(\"Rejected: Disallowed SQL keyword: \" + word)\n\n# Approved tables\nallowed_tables = {\n    \"CUSTOMERS\", \"PRODUCTS\", \"ORDERS\", \"ORDER_ITEMS\"\n}\n\n# Verify table names following FROM and JOIN\nfor i, word in enumerate(words[:-1]):\n    if word in (\"FROM\", \"JOIN\"):\n        table = words[i + 1].split(\".\")[-1]\n        if table not in allowed_tables:\n            raise ValueError(\"Rejected: Table is not allowed: \" + table)\n\nreturn {\n    \"json\": {\n        \"sql\": sql,\n        \"validation_status\": \"passed\"\n    }\n}\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        576,
+        336
+      ],
+      "id": "680f2b88-526b-4347-9a77-582df34fca6e",
+      "name": "Code in Python"
+    },
+    {
+      "parameters": {
+        "language": "pythonNative",
+        "pythonCode": "\nrows = _items\n\nif not rows:\n    return {\"json\": {\"text\": \"No results found.\"}}\n\nlines = []\n\nfor i, item in enumerate(rows):\n    row = item[\"json\"]\n\n    # Format every returned column dynamically\n    if not row:\n        continue\n\n    parts = []\n    for key, value in row.items():\n        parts.append(str(key).replace(\"_\", \" \").title() + \": \" + str(value))\n\n    lines.append(str(i + 1) + \". \" + \" | \".join(parts))\n\nif not lines:\n    return {\"json\": {\"text\": \"The query returned no data rows.\"}}\n\nreturn {\n    \"json\": {\n        \"text\": \"Query results:\\n\" + \"\\n\".join(lines)\n    }\n}\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        336
+      ],
+      "id": "4a6de1bd-1b97-4b9d-bed9-50aeb86d14c7",
+      "name": "Code in Python1"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Ollama Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When chat message received": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "Code in Python",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute a SQL query": {
+      "main": [
+        [
+          {
+            "node": "Code in Python1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in Python": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "4af8bc2d-381b-46c9-96d5-718329c8e238",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "92d1fc57ed9cf41cef5e2e68c700dea3eb12dcca00a25a948a647df3252d9c17"
+  },
+  "nodeGroups": [],
+  "id": "oYYMa8gggxHhQRfu",
+  "tags": []
+}

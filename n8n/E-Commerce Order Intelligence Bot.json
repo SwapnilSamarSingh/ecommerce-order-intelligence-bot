@@ -1,0 +1,224 @@
+{
+  "name": "E-Commerce Order Intelligence Bot",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ $json.sql }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.5,
+      "position": [
+        800,
+        224
+      ],
+      "id": "fad59429-959a-45f9-8013-f0fa79990e68",
+      "name": "Execute a SQL query",
+      "alwaysOutputData": true,
+      "credentials": {
+        "mySql": {
+          "id": "3wues7Uyzq2jPJSk",
+          "name": "MySQL account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.chatInput || $json.message?.text || '' }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "=You are an e-commerce analytics assistant. Convert the user's question into one MySQL SELECT query using only the schema below.  Database tables:  customers: - customer_id - customer_name - customer_email - created_at  products: - product_id - name - price - created_at  orders: - order_id - customer_id - status - total_amount - order_date - created_at  order_items: - order_item_id - order_id - product_id - quantity - unit_price  Rules: - Output only SQL. No Markdown, explanations, or code fences. - Generate exactly one SELECT statement. - Never use INSERT, UPDATE, DELETE, DROP, ALTER, CREATE, TRUNCATE, or other write operations. - Do not query tables or columns outside the schema. - For revenue and customer spending, use completed orders only. - For product sales, join order_items to orders and filter to completed orders. - Use explicit JOIN conditions. - Use reasonable LIMIT values for ranked lists. - If the question is unrelated to this database, return: SELECT 'Unsupported question' AS message;  User question: {{ $json.chatInput }}\n\n- For ambiguous performance questions, use completed-order revenue as the default metric.\n- For product performance, return the top 5 products unless the user specifies another number.\n- For customer spending, return the top 5 customers unless the user specifies another number.\n- Use clear column aliases such as Product Name, Total Revenue, and Units Sold.\n\n- For questions asking for the total number of orders, count all rows in the orders table using COUNT(*). Do not filter by status unless the user explicitly asks for a specific order status.\n- For questions asking how many completed orders there are, use COUNT(*) with WHERE status = 'completed'.\n- For questions asking about total orders without specifying a status, never assume the user means completed orders."
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        224,
+        224
+      ],
+      "id": "fec99db1-f799-4226-aeaa-2f6dbeac4ac2",
+      "name": "Basic LLM Chain"
+    },
+    {
+      "parameters": {
+        "model": "qwen2.5:7b",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        304,
+        464
+      ],
+      "id": "de12396a-63c1-4ae0-9bc7-0cf1a06247d8",
+      "name": "Ollama Chat Model",
+      "credentials": {
+        "ollamaApi": {
+          "id": "qKFpsQ2IEVyYdhVd",
+          "name": "Ollama account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "language": "pythonNative",
+        "pythonCode": "\nsql = _items[0][\"json\"][\"text\"].strip()\n\n# Remove optional SQL code fences\nif sql.startswith(\"```\"):\n    lines = sql.splitlines()\n    if lines and lines[0].strip().startswith(\"```\"):\n        lines = lines[1:]\n    if lines and lines[-1].strip() == \"```\":\n        lines = lines[:-1]\n    sql = \"\\n\".join(lines).strip()\n\n# Allow one trailing semicolon\nif sql.endswith(\";\"):\n    sql = sql[:-1].strip()\n\nif not sql:\n    raise ValueError(\"Rejected: SQL is empty\")\n\n# Only allow SELECT for this first version\nif sql.split(None, 1)[0].upper() != \"SELECT\":\n    raise ValueError(\"Rejected: Only SELECT queries are allowed\")\n\n# Reject comments and remaining semicolons\nfor token in [\";\", \"--\", \"/*\", \"*/\", \"#\"]:\n    if token in sql:\n        raise ValueError(\"Rejected: Comments or multiple statements are not allowed\")\n\nupper_sql = sql.upper()\nwords = upper_sql.replace(\"(\", \" \").replace(\")\", \" \").replace(\",\", \" \").split()\n\n# Block common dangerous keywords\nblocked = [\n    \"INSERT\", \"UPDATE\", \"DELETE\", \"DROP\", \"ALTER\",\n    \"CREATE\", \"TRUNCATE\", \"REPLACE\", \"GRANT\", \"REVOKE\",\n    \"CALL\", \"EXECUTE\", \"OUTFILE\", \"DUMPFILE\", \"LOAD_FILE\",\n    \"INTO\", \"UNION\"\n]\n\nfor word in words:\n    if word in blocked:\n        raise ValueError(\"Rejected: Disallowed SQL keyword: \" + word)\n\n# Approved tables\nallowed_tables = {\n    \"CUSTOMERS\", \"PRODUCTS\", \"ORDERS\", \"ORDER_ITEMS\"\n}\n\n# Verify table names following FROM and JOIN\nfor i, word in enumerate(words[:-1]):\n    if word in (\"FROM\", \"JOIN\"):\n        table = words[i + 1].split(\".\")[-1]\n        if table not in allowed_tables:\n            raise ValueError(\"Rejected: Table is not allowed: \" + table)\n\nreturn {\n    \"json\": {\n        \"sql\": sql,\n        \"validation_status\": \"passed\"\n    }\n}\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        576,
+        224
+      ],
+      "id": "690ec3e9-1070-4d49-a417-48ea740fcf55",
+      "name": "Code in Python"
+    },
+    {
+      "parameters": {
+        "language": "pythonNative",
+        "pythonCode": "\nrows = _items\n\nif not rows:\n    return {\"json\": {\"text\": \"No results found.\"}}\n\nlines = []\n\nfor i, item in enumerate(rows):\n    row = item[\"json\"]\n\n    # Format every returned column dynamically\n    if not row:\n        continue\n\n    parts = []\n    for key, value in row.items():\n        parts.append(str(key).replace(\"_\", \" \").title() + \": \" + str(value))\n\n    lines.append(str(i + 1) + \". \" + \" | \".join(parts))\n\nif not lines:\n    return {\"json\": {\"text\": \"The query returned no data rows.\"}}\n\nreturn {\n    \"json\": {\n        \"text\": \"Query results:\\n\" + \"\\n\".join(lines)\n    }\n}\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        224
+      ],
+      "id": "993e85ae-99ae-4efa-824d-bd8f61411d1e",
+      "name": "Code in Python1"
+    },
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        0,
+        224
+      ],
+      "id": "5f9a36bd-ed77-4e07-826f-0a705f551a23",
+      "name": "Telegram Trigger",
+      "webhookId": "483bdd99-b891-42db-8a68-d0db2a62f848",
+      "credentials": {
+        "telegramApi": {
+          "id": "we1FTcUcMp50915G",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $(\"Telegram Trigger\").item.json.message.chat.id }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1248,
+        224
+      ],
+      "id": "c9948914-6a32-43fc-9ebc-a1daf5d18c6d",
+      "name": "Send a text message",
+      "webhookId": "ca15201d-4dfe-4161-a02e-c56db0dc3fb4",
+      "credentials": {
+        "telegramApi": {
+          "id": "we1FTcUcMp50915G",
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Ollama Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "Code in Python",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute a SQL query": {
+      "main": [
+        [
+          {
+            "node": "Code in Python1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in Python": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in Python1": {
+      "main": [
+        [
+          {
+            "node": "Send a text message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "fa6c3f41-2ae1-402d-800e-c12e5b6b832c",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "92d1fc57ed9cf41cef5e2e68c700dea3eb12dcca00a25a948a647df3252d9c17"
+  },
+  "nodeGroups": [],
+  "id": "8a8Di38k3Gdwpn7J",
+  "tags": []
+}
