@@ -1,212 +1,302 @@
 # E-Commerce Order Intelligence Bot
 
-An AI-powered analytics assistant that lets e-commerce store owners ask questions about their orders in plain English and receive answers directly from their data.
+A natural-language analytics assistant that answers e-commerce data questions through Telegram. It uses a locally hosted LLM to generate SQL, a Python validator to check queries, MySQL to execute them, and n8n to orchestrate the workflow.
 
-Instead of manually exporting spreadsheets or writing SQL queries, a store owner can ask questions such as:
+**Status:** Functional portfolio prototype. Tested with order-count questions, product-performance analysis, unsupported questions, and basic unsafe-query scenarios.
 
-- How many orders do we have?
-- What is the total revenue from completed orders?
-- Which products generate the most revenue?
-- Which customers have spent the most?
+## Features
 
-The project combines a relational database, a locally running language model, and workflow automation to make business data easier to query.
+- Ask business questions through Telegram.
+- Generate MySQL queries using Ollama and Qwen2.5 7B.
+- Validate generated SQL before execution.
+- Query a normalized e-commerce database.
+- Return formatted results through Telegram.
+- Test answers against known database metrics.
 
-## Project Status
-
-**Current stage: Working local analytics prototype**
-
-The core natural-language analytics workflow is operational. Users can submit questions through the n8n chat interface, have Ollama generate SQL, query MySQL, and receive formatted results.
-
-### What's working
-
-- Synthetic e-commerce data generation using Python
-- Normalized MySQL database schema
-- Local MySQL environment running in Docker
-- n8n connected to MySQL
-- Ollama running locally with the `qwen2.5:7b` model
-- Natural-language questions translated into SQL
-- Basic SQL validation before query execution
-- Query results formatted into readable chat responses
-
-Telegram integration and automated ingestion of live e-commerce orders are future enhancements.
-
-## Technology Stack
+## Technology stack
 
 | Technology | Purpose |
 |---|---|
-| Python | Generate reproducible synthetic data |
-| MySQL 8.4 | Store and query e-commerce data |
-| Docker | Run the local database environment |
-| n8n | Orchestrate the analytics workflow |
-| Ollama | Run the local language model |
-| Qwen2.5 7B | Translate natural-language questions into SQL |
-| Telegram | Planned messaging interface |
+| Python | SQL validation, result formatting, data generation |
+| MySQL | Relational storage and analytics |
+| n8n | Workflow orchestration |
+| Ollama + Qwen2.5 7B | Local SQL generation |
+| Telegram Bot API | User interface |
+| Docker | Containerized services |
+| Cloudflare Quick Tunnel | Temporary HTTPS endpoint for Telegram webhooks |
+| Git | Version control |
 
-## How It Works
+## Architecture
 
-The current prototype follows this workflow:
+```text
+Telegram message
+       |
+       v
+Telegram Trigger (n8n)
+       |
+       v
+Basic LLM Chain + Ollama
+       |
+       v
+Python SQL Validator
+       |
+       v
+MySQL Query Execution
+       |
+       v
+Python Result Formatter
+       |
+       v
+Telegram Send Message
+```
 
-1. **Ask a question:** The user submits a business question through n8n chat.
-2. **Generate SQL:** Ollama converts the question into a MySQL query.
-3. **Validate the query:** A Python node applies basic SQL validation checks.
-4. **Query the database:** n8n executes the query against MySQL.
-5. **Format the results:** A Python node converts the returned rows into a readable response.
-6. **Return the answer:** The user receives the results in chat.
+The LLM generates a query from the supplied schema and business rules. The validator checks the query before MySQL executes it. Results are formatted and sent back to the originating Telegram chat.
 
-The language model and database run locally, while n8n coordinates the workflow.
+## Database and dataset
 
-## Example Analytics Results
+The analytical database contains four tables:
 
-The prototype has been tested against a synthetic dataset containing:
+- `customers`: customer identifiers, names, email addresses, and creation timestamps.
+- `products`: product identifiers, names, prices, and creation timestamps.
+- `orders`: order identifiers, customer references, statuses, totals, and dates.
+- `order_items`: order references, product references, quantities, and recorded unit prices.
 
-- 1,000 customers
-- 20 products
-- 10,000 orders
-- 25,209 order items
+The demonstration dataset is synthetic.
 
-Example questions and validated results include:
+| Dataset component | Records |
+|---|---:|
+| Customers | 1,000 |
+| Products | 20 |
+| Orders | 10,000 |
+| Order items | 25,209 |
 
-| Business question | Result |
+### Verified metrics
+
+| Metric | Result |
+|---|---:|
+| Total orders | 10,000 |
+| Completed orders | 7,550 |
+| Completed-order revenue | 54,846,493.00 |
+
+The currency is unspecified in the dataset, so revenue is shown without a currency symbol. These figures describe the synthetic data, not a real business.
+
+## Business rules
+
+The LLM prompt instructs the model to:
+
+- Generate one MySQL `SELECT` statement.
+- Use only the documented tables and columns.
+- Use explicit joins.
+- Calculate revenue and customer spending using completed orders.
+- Filter product-sales calculations to completed orders.
+- Return the top five products or customers by default for ranked questions.
+- Return a predefined response for questions unrelated to the database.
+- Distinguish total orders from completed orders.
+
+For example, total orders should count every row in `orders`, while completed orders should filter on `status = 'completed'`.
+
+## SQL safety
+
+The workflow uses three layers of protection:
+
+1. **Prompt restrictions:** guide the LLM toward permitted, read-only queries.
+2. **Python validation:** checks for empty output, non-`SELECT` statements, comments, extra statements, selected disallowed keywords, and unapproved table names.
+3. **Database permissions:** the application account is intended to have only `SELECT` access to the analytical database.
+
+The validator is a lightweight text-based filter, not a complete SQL parser. It does not guarantee that every unsafe or incorrect query will be rejected. Database permissions are an important independent safeguard.
+
+Tested scenarios include an obvious non-`SELECT` query, an unapproved table, multiple SQL statements, an unsupported question, and a query returning no rows. These tests are not exhaustive security testing.
+
+## Prerequisites
+
+Before starting, install or configure:
+
+- Docker Desktop with working WSL integration.
+- The existing n8n and MySQL containers.
+- Ollama and the `qwen2.5:7b` model.
+- A Telegram bot and its credential in n8n.
+- Cloudflare `cloudflared`.
+- The existing database and dataset.
+
+Keep credentials in n8n's credential store or local environment configuration. Never commit bot tokens, database passwords, API keys, or private `.env` files.
+
+## Start the project
+
+These instructions assume you are using the existing local environment. They do not create a new database or reset existing data.
+
+### 1. Start Docker Desktop
+
+Open Docker Desktop and wait until its engine is running.
+
+### 2. Start n8n
+
+Open WSL Ubuntu and navigate to the directory containing your existing Compose file. For the usual `~/n8n` location:
+
+```bash
+cd ~/n8n
+docker compose -f compose.yml up -d
+```
+
+If your Compose file is in a different directory, use that directory instead.
+
+Check the container status:
+
+```bash
+docker ps
+```
+
+If MySQL is a separately managed existing container and is stopped, start it without recreating it:
+
+```bash
+docker start ecommerce-mysql
+```
+
+Check that n8n is responding from Windows PowerShell:
+
+```powershell
+Invoke-WebRequest http://127.0.0.1:5678/healthz -UseBasicParsing
+```
+
+A healthy instance should return HTTP 200 with a status indicating that the service is healthy.
+
+**Do not use `docker compose down -v` or remove Docker volumes.** Those actions can delete persistent application data.
+
+### 3. Verify Ollama
+
+In Windows PowerShell, run:
+
+```powershell
+ollama list
+```
+
+Confirm that `qwen2.5:7b` appears in the model list.
+
+If Ollama is not running, start it using your installed Ollama application. If you run the server manually, use a separate terminal:
+
+```powershell
+ollama serve
+```
+
+Do not start a second server if Ollama is already running.
+
+### 4. Start Cloudflare Quick Tunnel
+
+In a separate PowerShell window, run:
+
+```powershell
+cloudflared tunnel --url http://127.0.0.1:5678
+```
+
+Keep this terminal open while using the Telegram bot. The Quick Tunnel provides a temporary public HTTPS endpoint for Telegram to reach your local n8n instance.
+
+If `cloudflared` is not on your PATH, run it using the executable's installed location.
+
+### 5. Check the webhook configuration
+
+Cloudflare Quick Tunnel generates a temporary hostname. If that hostname changes, verify and update n8n's public webhook URL configuration, restart n8n if the configuration change requires it, and confirm that Telegram is using the current webhook.
+
+Do not publish your temporary tunnel hostname as a permanent project endpoint.
+
+### 6. Run the Telegram workflow
+
+1. Open n8n at `http://127.0.0.1:5678`.
+2. Confirm that **E-Commerce Order Intelligence Bot** is published and active.
+3. Confirm that its Telegram credentials are configured.
+4. Send a question to your Telegram bot.
+5. Check the n8n execution history if the bot does not respond.
+
+For normal demonstrations, keep the workflow published. To test the Telegram Trigger's test listener, unpublish the workflow first; test listening and production webhook listening cannot operate simultaneously for the same trigger.
+
+## Example questions
+
+| Question | Expected result |
 |---|---:|
 | How many orders are there in total? | 10,000 |
-| What is the total revenue from completed orders? | 54,846,493.00 |
-| Which five products generate the most revenue? | Returns a ranked list of five products |
-| Which five customers have spent the most? | Returns a ranked list of five customers |
+| How many orders are completed? | 7,550 |
+| Which are the top five products by revenue? | Five ranked products |
+| What is the capital of Japan? | Unsupported-question response |
 
-The dataset is fictional and generated for demonstration purposes. Revenue values are shown in dataset units; no currency has been assigned.
+Observed top-five product results:
 
-## Database Design
+| Product | Revenue | Units sold |
+|---|---:|---:|
+| Portable SSD | 9,433,113.00 | 1,887 |
+| USB Microphone | 5,096,979.00 | 1,821 |
+| Mechanical Keyboard | 4,730,607.00 | 1,893 |
+| Headphones | 4,222,080.00 | 1,920 |
+| Laptop Backpack | 3,950,024.00 | 1,976 |
 
-The database uses a normalized relational schema with four tables.
+Revenue is based on completed-order items and has no specified currency.
 
-| Table | Description |
-|---|---|
-| `customers` | Customer names, email addresses, and creation dates |
-| `products` | Product catalogue and prices |
-| `orders` | Customer references, order statuses, dates, and order totals |
-| `order_items` | Products purchased, quantities, and item-level prices |
+## Troubleshooting
 
-Foreign keys connect customers to orders and orders to their associated order items. Product references connect order items to the product catalogue.
+**Telegram does not reply**
+- Inspect the latest n8n execution and identify the first failed node.
+- Check the Telegram credential, workflow status, and current webhook URL.
+- Confirm that the local n8n health endpoint responds.
 
-This structure supports queries for revenue, order volume, product performance, and customer spending.
+**The LLM reports that no prompt was specified**
 
-## Repository Structure
+Telegram message text is supplied in `message.text`. The prompt expression used by the workflow supports both Telegram and n8n chat input formats:
+
+```javascript
+{{ $json.chatInput || $json.message?.text || '' }}
+```
+
+**Cloudflare reports connection refused**
+- Check the local health endpoint.
+- Check container status and port mapping.
+- Check the tunnel terminal output.
+- Verify that the tunnel points to the correct local n8n port.
+
+**Total orders incorrectly returns 7,550**
+Inspect the generated SQL. Total orders should use `COUNT(*)` without a status filter. Completed orders should add `WHERE status = 'completed'`. Refine the prompt and retest both questions if necessary.
+
+**The workflow works in test mode but not in production**
+Confirm that the workflow is published, the webhook URL is current, and another workflow is not competing for the same Telegram bot webhook.
+
+## Repository structure
 
 ```text
 ecommerce-order-intelligence-bot/
+├── README.md
+├── .gitignore
+├── docker-compose.yml
 ├── scripts/
 │   └── generate_data.py
 ├── sql/
 │   ├── schema.sql
-│   └── sample_data.sql
-├── n8n/
-│   └── ecommerce-order-intelligence-bot.json
-├── docker-compose.yml
-├── .gitignore
-└── README.md
+│   ├── sample_data.sql
+│   └── generated_data.sql
+└── n8n/
+    ├── E-Commerce Order Intelligence Bot.json
+    └── E-Commerce Order Intelligence Bot - Working Baseline.json
 ```
 
-The `n8n/` directory contains an exported workflow backup if you have saved it there.
+This is the intended public-facing structure. Actual files may vary. Keep `.env` and other secret configuration files local and ensure they are ignored by Git. Review workflow exports for embedded secrets before publishing.
 
-The generated dataset, `sql/generated_data.sql`, is excluded from Git because it can be recreated using the Python generator.
+The final workflow export represents the Telegram-based implementation. The working baseline is retained as a recovery reference. Avoid activating competing Telegram Trigger workflows using the same bot.
 
-## Getting Started
+## Limitations
 
-### Prerequisites
+- SQL validation is text-based and incomplete.
+- LLM-generated SQL can be incorrect or inconsistent with the intended metric.
+- The dataset is synthetic and has no specified currency.
+- Cloudflare Quick Tunnel is temporary and depends on local connectivity.
+- The workflow depends on n8n, MySQL, Ollama, and the tunnel being available.
+- User authorization, query timeouts, result-size limits, and exhaustive security testing need further work.
 
-- Python installed on your machine
-- Docker Desktop
-- MySQL 8.4-compatible environment
-- n8n
-- Ollama with the `qwen2.5:7b` model
+## Future improvements
 
-### 1. Clone or download the repository
+- Use a MySQL-aware SQL parser and validate query structures.
+- Add query timeouts and result-size limits.
+- Expand automated and adversarial tests.
+- Improve date-based analytics and metric clarification.
+- Improve error handling and response formatting.
+- Add sanitized screenshots and a short demonstration video.
 
-Open a terminal in the project directory.
+## Project summary
 
-### 2. Generate the synthetic dataset
+Built a Telegram-based e-commerce analytics assistant using n8n, Ollama, Qwen2.5 7B, Python, and MySQL. The project demonstrates relational analytics, natural-language-to-SQL generation, workflow automation, query validation, and result verification.
 
-Run the following command in PowerShell from the project root:
-
-```powershell
-& "C:\Python313\python.exe" .\scripts\generate_data.py
-```
-
-This creates `sql/generated_data.sql` with reproducible fictional customers, products, orders, and order items.
-
-The script uses a fixed random seed so the dataset can be regenerated consistently.
-
-**Note:** The command above uses the Python installation path from the development environment. Update it if Python is installed elsewhere on your machine.
-
-### 3. Set up the database
-
-Configure the local environment variables in your private `.env` file and start the project's MySQL service using Docker Compose.
-
-Use the supplied SQL schema and generated data to initialize the appropriate project database. Follow the database configuration in `docker-compose.yml`.
-
-Do not commit passwords or other secrets.
-
-### 4. Configure the AI workflow
-
-Start Ollama and ensure the `qwen2.5:7b` model is available. Configure n8n to connect to Ollama and the MySQL analytics database.
-
-Import the exported workflow JSON if you want to restore the saved workflow, then verify its credentials in your own environment.
-
-### 5. Test the assistant
-
-Try questions such as:
-
-- `How many orders are there in total?`
-- `What is the total revenue from completed orders?`
-- `Show the top 5 products by revenue from completed orders.`
-- `Which 5 customers have spent the most on completed orders?`
-
-Exact results depend on the dataset loaded into the database.
-
-## SQL Safety and Limitations
-
-The prototype includes basic SQL validation and tests for several unsafe input patterns, including destructive statements, unapproved table names, and multiple statements.
-
-These checks are not a complete SQL security solution. Text-based validation can miss more complex SQL syntax and bypasses.
-
-The database account used by the analytics workflow should have **read-only permissions**, restricted to the intended analytics database. Do not expose the workflow to untrusted users without additional security controls, query restrictions, and testing.
-
-## Data Privacy
-
-- The project uses fictional, synthetic e-commerce data.
-- Ollama runs locally in the development environment.
-- Database credentials and environment variables must remain private.
-- Never commit `.env` files, passwords, API tokens, or credential exports to GitHub.
-- Review exported n8n workflow JSON files before publishing them.
-
-## Roadmap
-
-- [x] Create a normalized MySQL schema
-- [x] Generate a reproducible synthetic dataset
-- [x] Run MySQL locally using Docker
-- [x] Connect n8n to MySQL
-- [x] Connect Ollama for natural-language-to-SQL generation
-- [x] Return formatted analytics results through chat
-- [x] Test basic SQL validation rules
-- [ ] Strengthen SQL validation and expand automated tests
-- [ ] Improve error handling and unsupported-question responses
-- [ ] Connect a Telegram bot
-- [ ] Automate order ingestion from an e-commerce source
-- [ ] Publish a documented GitHub portfolio release
-
-## Future Enhancements
-
-Potential extensions include:
-
-- Sales and revenue trends over time
-- Best-selling products and customer segmentation
-- Date-range and order-status filters
-- Integration with WooCommerce or another e-commerce platform
-- Scheduled business summaries
-- More comprehensive query validation and logging
-
-## Project Goal
-
-The goal is to demonstrate how data analytics, SQL, local language models, and workflow automation can work together to make operational business data easier to access.
-
-The project also serves as a foundation for exploring data engineering concepts such as data ingestion, database design, workflow orchestration, and reproducible data pipelines.
+A key lesson is that a query executing successfully does not guarantee a correct business answer. Generated SQL must be checked against the intended metric and verified against the underlying data.
