@@ -19,7 +19,7 @@ A Telegram-based analytics assistant that turns business questions into SQL quer
 The n8n workflow connects Telegram, an Ollama-powered language model, Python-based SQL validation, MySQL query execution, and response formatting.
 
 <div align="center">
-<img src="screenshots/n8n_workflow.png" alt="n8n workflow for the E-Commerce Order Intelligence Bot" width="100%">
+<img src="screenshots/n8n_workflow.png.png" alt="n8n workflow for the E-Commerce Order Intelligence Bot" width="100%">
 </div>
 
 ### Telegram Conversation
